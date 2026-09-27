@@ -7,7 +7,10 @@ purpose: Metrics + logs visualization — Grafana 13.1.2 (2026-08-07)
 profiles:
 - observability
 ports:
-- 127.0.0.1:3002:3000
+# Bind address is an install choice (GRAFANA_BIND_ADDR in .env, written by EnvWriteStep):
+# loopback by default; 0.0.0.0 exposes Grafana to the LAN behind its OWN login only — chosen
+# 2026-09-27 for the lab install together with dropping the Traefik/Authelia route below.
+- ${GRAFANA_BIND_ADDR:-127.0.0.1}:3002:3000
 volumes:
 - /etc/agmind/grafana/provisioning:/etc/grafana/provisioning:ro
 - /var/lib/agmind/grafana:/var/lib/grafana
@@ -50,9 +53,8 @@ health:
 access:
   login: admin
   password_env: GRAFANA_PASSWORD
-routing:
-  host: grafana.agmind.dev
-  healthcheck_path: /api/health
+# No `routing:` — internal-only since 2026-09-27: Grafana is reached on its host port (see
+# `ports`), not through Traefik/Authelia. Re-add a routing block to publish it on the domain.
 observability:
   prometheus_scrape: true
 

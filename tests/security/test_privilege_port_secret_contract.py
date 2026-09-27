@@ -38,6 +38,7 @@ import yaml
 
 import agmind.services.renderer as renderer
 from agmind.schemas import ServiceDescriptor
+from agmind.schemas.service import split_port_spec
 
 pytestmark = pytest.mark.backend_any
 
@@ -111,20 +112,22 @@ def test_only_edge_binds_non_loopback() -> None:
     Mutation-verified: adding '0.0.0.0:5432:5432' to grafana.yaml caused this test
     to fail naming grafana (mutation reverted).
     """
-    descriptors = _all_descriptors()
+    violations = _c1_violations(_all_descriptors())
+    assert not violations, "C1 host-port contract violated:\n" + "\n".join(
+        f"  - {v}" for v in violations
+    )
+
+
+def _c1_violations(descriptors: dict[str, ServiceDescriptor]) -> list[str]:
     violations: list[str] = []
     for name, d in descriptors.items():
         for port_str in d.ports:
-            parts = port_str.split(":")
-            if len(parts) == 3:
-                bind_ip = parts[0]
-                host_port = int(parts[1])
-            elif len(parts) == 2:
-                # No IP prefix → binds 0.0.0.0 (non-loopback)
-                bind_ip = "0.0.0.0"
-                host_port = int(parts[0])
-            else:
-                continue
+            # `split_port_spec` resolves an operator-selectable bind (`${VAR:-<ip>}`) to its
+            # DEFAULT — the contract governs what the catalog ships, an install may override.
+            bind_ip, host_port_s, _container = split_port_spec(port_str)
+            host_port = int(host_port_s)
+            if bind_ip is None:
+                bind_ip = "0.0.0.0"  # no IP prefix → all interfaces (non-loopback)
 
             if bind_ip in ("127.0.0.1", "::1"):
                 continue  # loopback — OK
@@ -140,10 +143,18 @@ def test_only_edge_binds_non_loopback() -> None:
                     f"{name}: non-loopback port {port_str!r} — "
                     f"EDGE_PUBLIC may only bind ports {sorted(EDGE_PUBLIC_PORTS)}"
                 )
+    return violations
 
-    assert not violations, "C1 host-port contract violated:\n" + "\n".join(
-        f"  - {v}" for v in violations
-    )
+
+def test_c1_sees_through_env_bind_default() -> None:
+    """A `${VAR:-<ip>}` bind is judged by its DEFAULT: loopback passes, 0.0.0.0 is flagged.
+    Guards against the form being a silent bypass of the contract (a naive split sees 4
+    parts and skips the entry)."""
+    ok = ServiceDescriptor(name="ok", image="i:1", tier="ops", ports=["${OK_BIND:-127.0.0.1}:1:1"])
+    bad = ServiceDescriptor(name="bad", image="i:1", tier="ops", ports=["${BAD_BIND:-0.0.0.0}:1:1"])
+    v = _c1_violations({"ok": ok, "bad": bad})
+    assert any(x.startswith("bad:") for x in v)
+    assert not any(x.startswith("ok:") for x in v)
 
 
 # ---------------------------------------------------------------------------

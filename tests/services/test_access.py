@@ -234,3 +234,40 @@ def test_credentials_txt_warns_about_wildcard_dns() -> None:
     assert "*.lab.agmind.dev" in out  # domain derived from grafana.lab.agmind.dev
     assert "192.168.1.33" in out
     assert "NXDOMAIN" in out
+
+
+def _host_port_svc(name: str, port_spec: str, access: AccessConfig | None) -> ServiceDescriptor:
+    return ServiceDescriptor(
+        name=name, image=f"example/{name}:pinned", tier="ops", ports=[port_spec], access=access
+    )
+
+
+def test_unrouted_service_with_access_is_reported_on_its_host_port() -> None:
+    """No `routing:` but an `access:` block → the operator still gets URL + password, built
+    from the first host port (Grafana went LAN/local-only on 2026-09-27)."""
+    svc = _host_port_svc(
+        "grafana",
+        "${GRAFANA_BIND_ADDR:-127.0.0.1}:3002:3000",
+        AccessConfig(login="admin", password_env="GRAFANA_PASSWORD"),
+    )
+    [entry] = build_access_report({"grafana": svc}, {"GRAFANA_PASSWORD": "s3cr3t"})
+    assert entry.url == "http://127.0.0.1:3002"
+    assert entry.login == "admin" and entry.password == "s3cr3t"
+
+
+def test_unrouted_service_bind_override_from_env_shows_lan_url() -> None:
+    svc = _host_port_svc(
+        "grafana",
+        "${GRAFANA_BIND_ADDR:-127.0.0.1}:3002:3000",
+        AccessConfig(login="admin", password_env="GRAFANA_PASSWORD"),
+    )
+    [entry] = build_access_report(
+        {"grafana": svc}, {"GRAFANA_PASSWORD": "x", "GRAFANA_BIND_ADDR": "0.0.0.0"}
+    )
+    assert entry.url == "http://<this-host-ip>:3002"
+    assert entry.note and "all interfaces" in entry.note
+
+
+def test_unrouted_service_without_access_stays_internal() -> None:
+    svc = _host_port_svc("internal", "127.0.0.1:9999:9999", None)
+    assert build_access_report({"internal": svc}, {}) == []

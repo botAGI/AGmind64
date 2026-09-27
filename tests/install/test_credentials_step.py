@@ -43,8 +43,9 @@ def test_credentials_step_writes_chmod_600_file(tmp_path: Path) -> None:
     assert "grafana" in text
     assert "admin" in text
     assert "topsecret" in text  # this IS the secrets file
+    # grafana is LAN/local-only since 2026-09-27: reported on its host port, not a Traefik host
+    assert "http://127.0.0.1:3002" in text
     # domain is substituted (descriptor host agmind.dev → install domain lab.test)
-    assert "https://grafana.lab.test" in text
     assert "https://llama.lab.test/v1" in text  # model endpoint block
     assert "agmind.dev" not in text
     assert "Qwen3.6-35B.gguf" in text

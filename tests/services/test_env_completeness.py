@@ -26,7 +26,7 @@ pytestmark = pytest.mark.backend_any
 SERVICES_DIR = Path(__file__).resolve().parent.parent.parent / "templates" / "services"
 
 # Keys EnvWriteStep always writes via _runtime_env() that are not secret tuples.
-_EXTRA_GENERATED = {"MINIO_ROOT_USER", "N8N_TIMEZONE"}
+_EXTRA_GENERATED = {"MINIO_ROOT_USER", "N8N_TIMEZONE", "GRAFANA_BIND_ADDR"}
 
 # A ${VAR} ref with NO `:-default`: either bare ${VAR} or required ${VAR:?msg}.
 # (`${VAR:-default}` does not match — the renderer is fine with those.)
@@ -104,3 +104,10 @@ def test_envwritestep_actually_writes_every_generated_secret(tmp_path: Path) -> 
         "them to .env -> any service that interpolates them as ${VAR:?} reds at "
         f"`docker compose config` on a fresh install: {missing}"
     )
+
+
+def test_grafana_bind_addr_defaults_to_loopback_and_preserves_operator_choice() -> None:
+    from agmind.install.steps import _runtime_env
+
+    assert _runtime_env({})["GRAFANA_BIND_ADDR"] == "127.0.0.1"
+    assert _runtime_env({"GRAFANA_BIND_ADDR": "0.0.0.0"})["GRAFANA_BIND_ADDR"] == "0.0.0.0"

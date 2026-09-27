@@ -191,6 +191,8 @@ def _runtime_env(existing_env: dict[str, str]) -> dict[str, str]:
     values: dict[str, str] = {
         "MINIO_ROOT_USER": existing_env.get("MINIO_ROOT_USER") or "agmind",
         "N8N_TIMEZONE": existing_env.get("N8N_TIMEZONE") or "UTC",
+        # Grafana host-port bind (loopback default; operator may set 0.0.0.0 for LAN access).
+        "GRAFANA_BIND_ADDR": existing_env.get("GRAFANA_BIND_ADDR") or "127.0.0.1",
     }
     # Per-key generators live in agmind.install.secret_keys (single source of
     # truth shared with `agmind ops rotate-secrets`): 32-byte token, Authelia
@@ -1049,6 +1051,7 @@ class EnvWriteStep(InstallStep):
             "# ---- Runtime service credentials (Compose requires non-empty values) ----",
             _env_line("POSTGRES_PASSWORD", runtime_env["POSTGRES_PASSWORD"]),
             _env_line("GRAFANA_PASSWORD", runtime_env["GRAFANA_PASSWORD"]),
+            _env_line("GRAFANA_BIND_ADDR", runtime_env["GRAFANA_BIND_ADDR"]),
             _env_line("MYSQL_ROOT_PASSWORD", runtime_env["MYSQL_ROOT_PASSWORD"]),
             _env_line("MINIO_ROOT_USER", runtime_env["MINIO_ROOT_USER"]),
             _env_line("MINIO_ROOT_PASSWORD", runtime_env["MINIO_ROOT_PASSWORD"]),

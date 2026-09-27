@@ -36,7 +36,8 @@ def test_endpoints_table(tmp_path: Path) -> None:
     res = runner.invoke(_app(), ["endpoints", "--install-dir", str(tmp_path)])
     assert res.exit_code == 0, res.output
     assert "grafana" in res.output
-    assert "https://grafana.lab.test" in res.output
+    # grafana is LAN/local-only since 2026-09-27: host port, not a Traefik host
+    assert "http://127.0.0.1:3002" in res.output
     assert "https://llama.lab.test" in res.output
     assert "topsecret" not in res.output  # endpoints never print secrets
 
@@ -46,7 +47,7 @@ def test_endpoints_json(tmp_path: Path) -> None:
     res = runner.invoke(_app(), ["endpoints", "--install-dir", str(tmp_path), "--json"])
     assert res.exit_code == 0, res.output
     rows = {r["service"]: r for r in json.loads(res.output)}
-    assert rows["grafana"]["url"] == "https://grafana.lab.test"
+    assert rows["grafana"]["url"] == "http://127.0.0.1:3002"
     assert "state" in rows["grafana"]
 
 
@@ -54,7 +55,7 @@ def test_open_prints_url(tmp_path: Path) -> None:
     _setup(tmp_path)
     res = runner.invoke(_app(), ["open", "grafana", "--install-dir", str(tmp_path)])
     assert res.exit_code == 0, res.output
-    assert res.output.strip() == "https://grafana.lab.test"
+    assert res.output.strip() == "http://127.0.0.1:3002"
 
 
 def test_open_unknown_service_errors(tmp_path: Path) -> None:
@@ -118,10 +119,12 @@ def _setup_real_domain_compose(tmp_path: Path) -> None:
     carries NO AGMIND_DOMAIN — mimics the non-root case where root-owned .env is unreadable."""
     (tmp_path / ".env").write_text("GRAFANA_PASSWORD=topsecret\n", encoding="utf-8")
     (tmp_path / "docker-compose.yml").write_text(
+        # n8n, not grafana: grafana lost its Traefik route on 2026-09-27 (LAN/local-only), so it
+        # can no longer exercise the domain-recovery path this helper exists for.
         "services:\n"
-        "  grafana:\n"
+        "  n8n:\n"
         "    labels:\n"
-        "      traefik.http.routers.grafana.rule: Host(`grafana.lab.agmind.dev`)\n",
+        "      traefik.http.routers.n8n.rule: Host(`n8n.lab.agmind.dev`)\n",
         encoding="utf-8",
     )
 
@@ -134,16 +137,16 @@ def test_endpoints_recovers_real_domain_from_compose_when_env_lacks_domain(
     _setup_real_domain_compose(tmp_path)
     res = runner.invoke(_app(), ["endpoints", "--install-dir", str(tmp_path)])
     assert res.exit_code == 0, res.output
-    assert "https://grafana.lab.agmind.dev" in res.output
+    assert "https://n8n.lab.agmind.dev" in res.output
     assert "agmind.dev\n" not in res.output  # never the bare placeholder
-    assert "grafana.agmind.dev" not in res.output
+    assert "n8n.agmind.dev" not in res.output
 
 
 def test_open_recovers_real_domain_from_compose(tmp_path: Path) -> None:
     _setup_real_domain_compose(tmp_path)
-    res = runner.invoke(_app(), ["open", "grafana", "--install-dir", str(tmp_path)])
+    res = runner.invoke(_app(), ["open", "n8n", "--install-dir", str(tmp_path)])
     assert res.exit_code == 0, res.output
-    assert res.output.strip() == "https://grafana.lab.agmind.dev"
+    assert res.output.strip() == "https://n8n.lab.agmind.dev"
 
 
 def test_open_unknown_service_lists_available(tmp_path: Path) -> None:

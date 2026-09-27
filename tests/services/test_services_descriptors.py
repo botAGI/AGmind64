@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from agmind.schemas import ServiceDescriptor
+from agmind.schemas.service import split_port_spec
 
 pytestmark = pytest.mark.backend_any
 
@@ -144,13 +145,50 @@ def test_no_duplicate_names(service_files: list[Path]) -> None:
 
 
 def _host_port_of(port_spec: str) -> str | None:
-    """Extract host-side port from compose port spec `[ip:]host:container`."""
-    parts = port_spec.split(":")
-    if len(parts) == 2:
-        return parts[0]
-    if len(parts) == 3:
-        return parts[1]
-    return None
+    """Extract host-side port from compose port spec `[ip:]host:container`.
+
+    Goes through `split_port_spec` so an operator-selectable bind
+    (`${VAR:-<ip>}:host:container`) still counts for conflict detection — a naive
+    `split(":")` sees 4 parts there and would silently drop the service from the check.
+    """
+    return split_port_spec(port_spec)[1]
+
+
+def test_split_port_spec_resolves_env_bind_default() -> None:
+    assert split_port_spec("8080:80") == (None, "8080", "80")
+    assert split_port_spec("0.0.0.0:80:80") == ("0.0.0.0", "80", "80")
+    assert split_port_spec("${X_BIND_ADDR:-127.0.0.1}:3002:3000") == ("127.0.0.1", "3002", "3000")
+    assert _host_port_of("${X_BIND_ADDR:-127.0.0.1}:3002:3000") == "3002"
+
+
+def test_port_bind_env_with_ip_default_is_accepted() -> None:
+    d = ServiceDescriptor(
+        name="xsvc", image="img:1", tier="ops", ports=["${X_BIND_ADDR:-127.0.0.1}:3002:3000"]
+    )
+    assert d.ports == ["${X_BIND_ADDR:-127.0.0.1}:3002:3000"]
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "${X_BIND_ADDR}:3002:3000",  # no default: unset var renders ':3002:3000' → compose error
+        "${X_BIND_ADDR:-}:3002:3000",  # empty default = same failure
+        "${X_BIND_ADDR:-lan}:3002:3000",  # default must be an IP literal
+        "${x_bind:-127.0.0.1}:3002:3000",  # env names are UPPER_SNAKE
+    ],
+)
+def test_port_bind_env_without_ip_default_is_rejected(spec: str) -> None:
+    with pytest.raises(ValueError):
+        ServiceDescriptor(name="xsvc", image="img:1", tier="ops", ports=[spec])
+
+
+def test_grafana_is_internal_only_with_operator_selectable_bind() -> None:
+    """Grafana: no Traefik route (LAN/local only), bind address chosen per install via
+    GRAFANA_BIND_ADDR with the safe loopback default (2026-09-27)."""
+    data = yaml.safe_load((SERVICES_DIR / "grafana.yaml").read_text(encoding="utf-8"))
+    d = ServiceDescriptor.model_validate(data)
+    assert d.routing is None
+    assert d.ports == ["${GRAFANA_BIND_ADDR:-127.0.0.1}:3002:3000"]
 
 
 def test_no_port_conflicts_within_profile(service_files: list[Path]) -> None:

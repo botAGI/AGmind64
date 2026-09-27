@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from agmind.schemas import ServiceDescriptor
+from agmind.schemas.service import port_bind_env_var, split_port_spec
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,26 @@ def _internal_model_url(descriptor: ServiceDescriptor) -> str | None:
     return f"http://{descriptor.name}:{port}"
 
 
+def _host_port_url(
+    descriptor: ServiceDescriptor, env: Mapping[str, str]
+) -> tuple[str, str | None] | None:
+    """Operator URL for an unrouted service from its first host port, honouring a
+    ``${VAR:-<ip>}`` bind override present in the rendered env. None when it publishes no port."""
+    if not descriptor.ports:
+        return None
+    spec = descriptor.ports[0]
+    bind_ip, host_port, _container = split_port_spec(spec)
+    var = port_bind_env_var(spec)
+    if var and env.get(var):
+        bind_ip = env[var]
+    if bind_ip in (None, "0.0.0.0", "::"):
+        return (
+            f"http://<this-host-ip>:{host_port}",
+            f"listens on all interfaces — use this host's LAN IP (port {host_port}).",
+        )
+    return f"http://{bind_ip}:{host_port}", None
+
+
 def build_access_report(
     descriptors: Mapping[str, ServiceDescriptor],
     env: Mapping[str, str],
@@ -112,13 +133,23 @@ def build_access_report(
     for name in sorted(descriptors):
         descriptor = descriptors[name]
         routing = descriptor.routing
-        if routing is None:
-            continue  # internal-only service — no operator URL
-        host = routing.host
-        if domain and domain != _DOMAIN_PLACEHOLDER:
-            host = host.replace(_DOMAIN_PLACEHOLDER, domain)
-        url = f"https://{host}"
         access = descriptor.access
+        bind_note: str | None = None
+        if routing is None:
+            # Internal-only service: no operator URL — unless it declares `access:` and a host
+            # port, in which case the operator reaches it on that port (Grafana since
+            # 2026-09-27: LAN/local via GRAFANA_BIND_ADDR instead of a Traefik route).
+            if access is None:
+                continue
+            url_and_note = _host_port_url(descriptor, env)
+            if url_and_note is None:
+                continue
+            url, bind_note = url_and_note
+        else:
+            host = routing.host
+            if domain and domain != _DOMAIN_PLACEHOLDER:
+                host = host.replace(_DOMAIN_PLACEHOLDER, domain)
+            url = f"https://{host}"
         if access is None:
             entries.append(
                 AccessEntry(
@@ -140,6 +171,8 @@ def build_access_report(
         note = access.note
         if note is not None:
             note = note.replace("<domain>", domain or _DOMAIN_PLACEHOLDER)
+        if bind_note is not None:
+            note = f"{note} {bind_note}" if note else bind_note
         entries.append(
             AccessEntry(
                 service=name,

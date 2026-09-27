@@ -43,6 +43,36 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}\Z")
 _NETWORK_RE = re.compile(r"^[a-z][a-z0-9_-]{0,62}\Z")
 _MEM_LIMIT_RE = re.compile(r"^\d+(k|m|g)\Z")
 _PORT_RE = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}:)?\d{1,5}:\d{1,5}\Z")
+# Operator-selectable bind address: `${VAR:-<ip>}:host:container`. The default MUST be an IP
+# literal — a bare `${VAR}` renders to ':3002:3000' when unset and compose refuses the file.
+# The catalog is judged by the default (loopback); an install opts in to LAN via .env (2026-09-27).
+_PORT_BIND_ENV_RE = re.compile(r"^\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}:(\d{1,5}):(\d{1,5})\Z")
+
+
+def port_bind_env_var(spec: str) -> str | None:
+    """Name of the ``${VAR:-<ip>}`` bind variable of a port spec, or None for a literal bind."""
+    m = _PORT_BIND_ENV_RE.match(spec)
+    return m.group(1) if m else None
+
+
+def split_port_spec(spec: str) -> tuple[str | None, str, str]:
+    """`[ip:]host:container` → (bind_ip | None, host_port, container_port).
+
+    A `${VAR:-<ip>}` bind prefix resolves to its default, so every consumer that splits a
+    port spec (schema, C1 contract, port-conflict check) sees the same shape. Raises
+    ValueError for anything else — callers rely on it never returning a partial tuple.
+    """
+    m = _PORT_BIND_ENV_RE.match(spec)
+    if m:
+        return m.group(2), m.group(3), m.group(4)
+    parts = spec.split(":")
+    if len(parts) == 3:
+        return parts[0], parts[1], parts[2]
+    if len(parts) == 2:
+        return None, parts[0], parts[1]
+    raise ValueError(f"port '{spec}' invalid: expected '[ip:]host:container' format")
+
+
 _LATEST_RE = re.compile(r":latest(?:$|@)")
 _SHA256_DIGEST_RE = re.compile(r"^(?:sha256:)?[0-9a-f]{64}\Z")
 
@@ -516,20 +546,21 @@ class ServiceDescriptor(BaseModel):
     @classmethod
     def _check_ports(cls, v: list[str]) -> list[str]:
         for p in v:
-            if not _PORT_RE.match(p):
+            if not (_PORT_RE.match(p) or _PORT_BIND_ENV_RE.match(p)):
                 raise ValueError(
                     f"port '{p}' invalid: expected '[ip:]host:container' format "
-                    "(e.g. '127.0.0.1:8080:8080' or '8080:8080')"
+                    "(e.g. '127.0.0.1:8080:8080', '8080:8080' or "
+                    "'${VAR:-127.0.0.1}:8080:8080' for an operator-selectable bind)"
                 )
-            parts = p.split(":")
-            if len(parts) == 3:
-                bind_ip, host_port, container_port = parts
+            bind_ip, host_port, container_port = split_port_spec(p)
+            if bind_ip is not None:
                 try:
                     ip_address(bind_ip)
                 except ValueError as exc:
-                    raise ValueError(f"port '{p}' invalid: bind IP is not valid") from exc
-            else:
-                host_port, container_port = parts
+                    raise ValueError(
+                        f"port '{p}' invalid: bind IP (or the ${{VAR:-default}} default) "
+                        "is not a valid IP literal"
+                    ) from exc
             for label, raw_port in (("host", host_port), ("container", container_port)):
                 port = int(raw_port)
                 if port < 1 or port > 65535:

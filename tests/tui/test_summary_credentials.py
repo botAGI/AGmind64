@@ -144,8 +144,9 @@ def test_summary_deploy_success_lists_real_endpoints_and_access_cli(tmp_path: Pa
 
     text = screen._next_steps_text()
 
-    # real endpoints (domain-substituted), not the old hardcoded grafana/chat/llama trio
-    assert "https://grafana.lab.test" in text
+    # real endpoints, not the old hardcoded grafana/chat/llama trio: grafana on its host port
+    # (LAN/local-only since 2026-09-27), llama domain-substituted
+    assert "http://127.0.0.1:3002" in text
     assert "https://llama.lab.test" in text
     # re-view CLI + persisted credentials path are surfaced
     assert "agmind endpoints" in text
