@@ -1,3 +1,7 @@
+> [!NOTE]
+> **This project is finished.** The code stays here for everyone who already runs it; there will be no new versions.
+> AGmind now trains small open models for one task and shows the numbers before and after: [recipes](https://github.com/botAGI/AGmind-ML) · [models](https://huggingface.co/AGmind) · [describe your task](https://agmind.ai/contact/)
+
 # AGmind64
 
 **Your own private AI stack — LLM, RAG, observability and SSO — on one box, one command.**
